@@ -1750,6 +1750,7 @@ function bytesFromTlsRecords(read, expectedType) {
   const bytes = new ASN1Bytes(readQueue.read.bind(readQueue), 1);
   return bytes;
 }
+var TLS_ALERTS = { 40: "handshake_failure", 42: "bad_certificate", 43: "unsupported_certificate", 44: "certificate_revoked", 45: "certificate_expired", 46: "certificate_unknown", 48: "unknown_ca", 49: "access_denied", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error", 116: "certificate_required" };
 async function readEncryptedTlsRecord(read, decrypter, expectedType) {
   const encryptedRecord = await readTlsRecord(read, 23 /* Application */, maxCiphertextRecordLength);
   if (encryptedRecord === void 0) return;
@@ -1769,6 +1770,8 @@ async function readEncryptedTlsRecord(read, decrypter, expectedType) {
   if (type === 21 /* Alert */) {
     const closeNotify = record.length === 2 && record[0] === 1 && record[1] === 0;
     if (closeNotify) return void 0;
+    // edge-smolnet: surface alerts (e.g. a rejected client certificate) instead of returning them as data
+    throw new Error(`TLS alert ${record[1]}${TLS_ALERTS[record[1]] ? " (" + TLS_ALERTS[record[1]] + ")" : ""}`);
   }
   if (type === 22 /* Handshake */ && record[0] === 4) {
     await parseSessionTicket(record);
@@ -2544,7 +2547,7 @@ async function readEncryptedHandshake(host, hs, serverSecret, hellos, rootCertsD
 
 // src/tls/startTls.ts
 async function startTls(host, rootCertsDatabase, networkRead, networkWrite, { useSNI, requireServerTlsExtKeyUsage,
-requireDigitalSigKeyUsage, writePreData, expectPreData, commentPreData } = {}) {
+requireDigitalSigKeyUsage, writePreData, expectPreData, commentPreData, clientCert } = {}) {
   useSNI ?? (useSNI = true);
   requireServerTlsExtKeyUsage ?? (requireServerTlsExtKeyUsage = true);
   requireDigitalSigKeyUsage ?? (requireDigitalSigKeyUsage = true);
@@ -2607,7 +2610,21 @@ AES-GCM" }, false, ["encrypt"]);
   endClientCipherChangePayload();
   const clientCipherChangeData = clientCipherChange.array();
   let clientCertRecordData = new Uint8Array(0);
-  if (clientCertRequested) {
+  if (clientCertRequested && clientCert) {
+    // edge-smolnet: TLS 1.3 client authentication (RFC 8446 4.4.2, 4.4.3)
+    const u24 = (n) => [n >> 16 & 255, n >> 8 & 255, n & 255];
+    const u16 = (n) => [n >> 8 & 255, n & 255];
+    const der = clientCert.der;
+    const entry = concat(u24(der.length), der, [0, 0]);
+    const certBody = concat([0], u24(entry.length), entry);
+    const certMsg = concat([11], u24(certBody.length), certBody);
+    const th = new Uint8Array(await cryptoProxy_default.digest("SHA-256", concat(hellos, serverHandshake, certMsg)));
+    const toSign = concat(txtEnc3.encode(" ".repeat(64) + "TLS 1.3, client CertificateVerify"), [0], th);
+    const sig = await clientCert.sign(toSign);
+    const cvBody = concat(u16(clientCert.scheme), u16(sig.length), sig);
+    const cvMsg = concat([15], u24(cvBody.length), cvBody);
+    clientCertRecordData = concat(certMsg, cvMsg);
+  } else if (clientCertRequested) {
     const clientCertRecord = new Bytes(8);
     clientCertRecord.writeUint8(11, 0);
     const endClientCerts = clientCertRecord.writeLengthUint24("client certificate data");

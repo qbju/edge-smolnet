@@ -2,20 +2,23 @@ import { charsetOf, decode } from "./util.js";
 import { gopherMimeType } from "./gopher.js";
 import { nexMimeType } from "./nex.js";
 
-export type Protocol = "gemini" | "spartan" | "nex" | "gopher";
+export type Protocol = "gemini" | "spartan" | "nex" | "gopher" | "titan" | "scroll" | "misfin";
 
 /** A response from any smolnet protocol. */
 export class SmolResponse {
+  /** Scroll only: the metadata lines of a success response. */
+  scroll?: { author: string; published: string; modified: string; alternates?: string[] };
+
   constructor(
     /** Final URL after redirects. */
     readonly url: string,
     readonly protocol: Protocol,
-    /** Protocol status as sent (Gemini "20", Spartan "2"); "" for Nex/Gopher, which have none. */
+    /** Protocol status as sent (Gemini/Titan/Scroll/Misfin "20", Spartan "2"); "" for Nex/Gopher, which have none. */
     readonly status: string,
     /** Gemini/Spartan meta: MIME type for success, message or target otherwise. */
     readonly meta: string,
     readonly body: Uint8Array,
-    /** Gemini only: SHA-256 of the server's leaf certificate DER, lowercase hex. */
+    /** TLS protocols (Gemini, Titan, Scroll, Misfin): SHA-256 of the server's leaf certificate DER, lowercase hex. */
     readonly fingerprint?: string,
   ) {}
 

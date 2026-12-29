@@ -1,6 +1,6 @@
 # edge-smolnet
 
-Fetch **Gemini, Spartan, Nex and Gopher** from edge runtimes — Cloudflare Workers, Deno (Deploy), and Node.
+Speak **Gemini, Titan, Scroll, Misfin, Spartan, Nex and Gopher** from edge runtimes — Cloudflare Workers, Deno (Deploy), and Node.
 
 エッジ環境（Cloudflare Workers など）から Smolnet を叩くためのライブラリ。
 
@@ -30,9 +30,12 @@ export default {
 | `spartan()` | 300 | `host path length` + data | `?query` or `opts.data` is the upload body; redirects followed |
 | `nex()` | 1900 | path | directories are `=>` lists → `parseGemtext` |
 | `gopher()` | 70 | selector (+ `\t` search) | RFC 4266 URLs, `%09` search; `meta` = item type; `parseGopherMenu` |
+| `titan(url, body)` | 1965 | TLS + `url;size=N;mime=T[;token=X]` + body | upload (empty body = delete); `mime`, `token`, `identity` |
+| `scroll()` | 5699 | TLS + `url langs\tviews` | `languages`, `views`, `metadata`; `res.scroll` = author, published, modified, alternates |
+| `misfin(to, message)` | 1958 | TLS + Misfin(C) `addr\tlen` + body (or `version: "B"`) | needs `identity`; `meta` of a 20 is the recipient's fingerprint |
 
-`smolFetch(url, opts)` dispatches on the scheme. Every call returns a `SmolResponse`:
-`url`, `protocol`, `status`, `meta`, `body` (Uint8Array), `ok`, `mimeType`, `text()`, and `fingerprint` (Gemini).
+`smolFetch(url, opts)` dispatches on the scheme for the fetch protocols (gemini, spartan, nex, gopher, scroll). Every call returns a `SmolResponse`:
+`url`, `protocol`, `status`, `meta`, `body` (Uint8Array), `ok`, `mimeType`, `text()`, `fingerprint` (TLS protocols) and `scroll` (Scroll metadata).
 
 Common options: `connect` (socket adapter), `timeout` (ms, default 15000), `connectTimeout` (ms, for the TCP connect alone), `maxBytes` (default 4 MiB), `signal`.
 
@@ -63,10 +66,26 @@ const res = await gemini("gemini://kennedy.gemi.dev/", { trust }); // throws Smo
 
 The trust decision runs after the handshake and **before** the request is sent.
 
+## Client certificates (identities)
+
+Gemini identities, Titan uploads and Misfin all use TLS client certificates. Load one from PEM:
+
+```js
+import { identity, gemini, titan, misfin } from "@qbju/edge-smolnet";
+
+const me = await identity(env.MISFIN_PEM);               // cert + key in one PEM, or { cert, key }
+await gemini("gemini://example.org/account", { identity: me });
+await titan("titan://example.org/notes.gmi", "# hello", { identity: me, token: env.TITAN_TOKEN });
+const sent = await misfin("friend@example.org", "# Hi\nSent from a Worker.", { identity: me });
+// sent.status "20", sent.meta = recipient certificate fingerprint
+```
+
+Keys: PKCS#8, SEC1 (`EC PRIVATE KEY`) or PKCS#1 (`RSA PRIVATE KEY`), unencrypted; ECDSA P-256/P-384, RSA (signed with RSA-PSS) and Ed25519.
+The certificate is only sent when the server asks for one.
+
 ## Limits
 
 - TLS: 1.3 only, P-256 key exchange, `TLS_AES_128_GCM_SHA256`. Servers that only offer TLS 1.2 or X25519-only won't connect.
-- No Gemini client certificates (identities) yet.
 - The TLS code is a patched copy of [subtls](https://github.com/jawj/subtls) (MIT); its author calls it experimental. Fine for reading the smolnet; don't use it for secrets.
 
 ## Development
@@ -76,7 +95,7 @@ npm install
 npm test            # builds, then runs parser tests + live network tests (SMOL_OFFLINE=1 to skip live)
 ```
 
-Verified on Cloudflare Workers and Node 22 against geminiprotocol.net, tlgs.one (ML-DSA-87 cert), kennedy.gemi.dev,
-spartan://mozz.us, nex://nightfall.city and gopher.floodgap.com (incl. Veronica-2 search).
+Verified on Cloudflare Workers and Node 22 against scroll://auragem.ddns.net, geminiprotocol.net, tlgs.one (ML-DSA-87 cert), kennedy.gemi.dev,
+spartan://mozz.us, nex://nightfall.city and gopher.floodgap.com (incl. Veronica-2 search); client certificates (P-256, P-384, Ed25519, RSA), Titan and Misfin B/C against a local TLS 1.3 server.
 
 Used by [SmolXNG](https://smolxng.i2p.workers.dev/).

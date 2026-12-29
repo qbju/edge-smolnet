@@ -16,7 +16,7 @@ export function concat(chunks: Uint8Array[]): Uint8Array {
 }
 
 export class SmolError extends Error {
-  constructor(message: string, readonly code: "timeout" | "protocol" | "too_large" | "redirect" | "untrusted") {
+  constructor(message: string, readonly code: "timeout" | "connect" | "protocol" | "too_large" | "redirect" | "untrusted") {
     super(message);
     this.name = "SmolError";
   }
@@ -61,7 +61,11 @@ export async function withConn<T>(
       (async () => {
         const ct = opts.connectTimeout;
         let ctimer: ReturnType<typeof setTimeout> | undefined;
-        const pending = connect(host, port);
+        const pending = connect(host, port).catch((e: unknown) => {
+          const err = e as { code?: string; message?: string; errors?: { code?: string }[] };
+          const why = err?.code ?? err?.errors?.[0]?.code ?? err?.message ?? String(e);
+          throw new SmolError(`${host}:${port}: cannot connect (${why})`, "connect");
+        });
         conn = await (ct === undefined
           ? pending
           : Promise.race([
