@@ -49,10 +49,12 @@ function isTextType(t: string) {
   return t === "0" || t === "1" || t === "7" || t === "h";
 }
 
-function stripTerminator(b: Uint8Array): Uint8Array {
-  const s = td.decode(b.subarray(Math.max(0, b.length - 5)));
-  const m = /\r?\n\.\r?\n?$/.exec(s);
-  return m ? b.subarray(0, b.length - te.encode(m[0]).length + 1) : b;
+/** Drops the lone "." line that ends a text/menu response, keeping the newline before it. */
+export function stripTerminator(b: Uint8Array): Uint8Array {
+  const tail = td.decode(b.subarray(Math.max(0, b.length - 4)));
+  const m = /(^|\n)\.\r?\n?$/.exec(tail);
+  if (!m) return b;
+  return b.subarray(0, b.length - (tail.length - m.index - m[1].length));
 }
 
 export interface GopherItem {

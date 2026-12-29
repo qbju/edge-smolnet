@@ -7,7 +7,7 @@ import type { SmolResponse } from "./response.js";
 export { gemini, type GeminiOptions } from "./gemini.js";
 export { spartan, type SpartanOptions } from "./spartan.js";
 export { nex, nexMimeType } from "./nex.js";
-export { gopher, parseGopherUrl, parseGopherMenu, gopherMimeType, type GopherItem, type GopherOptions } from "./gopher.js";
+export { gopher, parseGopherUrl, parseGopherMenu, gopherMimeType, stripTerminator, type GopherItem, type GopherOptions } from "./gopher.js";
 export { parseGemtext, type GemtextLine } from "./gemtext.js";
 export { SmolResponse, type Protocol } from "./response.js";
 export { tofu, trustAll, MemoryPinStore, type TrustPolicy, type PinStore } from "./tofu.js";

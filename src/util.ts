@@ -46,9 +46,15 @@ export async function withConn<T>(
   let conn: Conn | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ms = opts.timeout ?? 15000;
+  let onAbort: (() => void) | undefined;
   const stop = new Promise<never>((_, rej) => {
     timer = setTimeout(() => rej(new SmolError(`${host}:${port} timed out after ${ms} ms`, "timeout")), ms);
-    opts.signal?.addEventListener("abort", () => rej(opts.signal!.reason ?? new Error("aborted")), { once: true });
+    const sig = opts.signal;
+    if (sig) {
+      onAbort = () => rej(sig.reason ?? new Error("aborted"));
+      if (sig.aborted) onAbort();
+      else sig.addEventListener("abort", onAbort, { once: true });
+    }
   });
   try {
     return await Promise.race([
@@ -73,6 +79,7 @@ export async function withConn<T>(
     ]);
   } finally {
     clearTimeout(timer);
+    if (onAbort) opts.signal?.removeEventListener("abort", onAbort);
     conn?.close();
   }
 }

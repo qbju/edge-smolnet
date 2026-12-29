@@ -1,6 +1,6 @@
 {
   "name": "@qbju/edge-smolnet",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Fetch Gemini, Spartan, Nex and Gopher from edge runtimes (Cloudflare Workers, Deno, Node) — with JS TLS that accepts self-signed certs and TOFU pinning.",
   "type": "module",
   "license": "MIT",

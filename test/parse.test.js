@@ -20,3 +20,21 @@ test("parseGopherMenu", () => {
   assert.equal(m[1].url, undefined);
   assert.equal(m[2].url, "https://x");
 });
+
+import { SmolResponse } from "../dist/index.js";
+import { stripTerminator } from "../dist/index.js";
+
+test("stripTerminator keeps the last newline and drops the dot line", () => {
+  const te = new TextEncoder(), td = new TextDecoder();
+  assert.equal(td.decode(stripTerminator(te.encode("a\r\nb\r\n.\r\n"))), "a\r\nb\r\n");
+  assert.equal(td.decode(stripTerminator(te.encode("a\n.\n"))), "a\n");
+  assert.equal(td.decode(stripTerminator(te.encode("a\n.."))), "a\n..");
+  assert.equal(td.decode(stripTerminator(te.encode(".\r\n"))), "");
+});
+
+test("mimeType for gopher/nex", () => {
+  assert.equal(new SmolResponse("gopher://h/1", "gopher", "", "1", new Uint8Array()).mimeType, "text/gophermap");
+  assert.equal(new SmolResponse("nex://h/a.txt", "nex", "", "", new Uint8Array()).mimeType, "text/plain");
+  assert.equal(new SmolResponse("nex://h/", "nex", "", "", new Uint8Array()).mimeType, "text/nex");
+  assert.equal(new SmolResponse("gemini://h/", "gemini", "51", "Not found", new Uint8Array()).mimeType, "");
+});

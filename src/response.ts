@@ -1,4 +1,6 @@
 import { charsetOf, decode } from "./util.js";
+import { gopherMimeType } from "./gopher.js";
+import { nexMimeType } from "./nex.js";
 
 export type Protocol = "gemini" | "spartan" | "nex" | "gopher";
 
@@ -22,9 +24,11 @@ export class SmolResponse {
     return this.status === "" || this.status[0] === "2";
   }
 
-  /** MIME type: from meta when the protocol sends one, otherwise guessed. */
+  /** MIME type: from meta for Gemini/Spartan successes, guessed from the item type (Gopher) or path (Nex). */
   get mimeType(): string {
-    if (this.meta && this.ok && this.status) return this.meta.split(";")[0].trim();
+    if (this.protocol === "gopher") return gopherMimeType(this.meta);
+    if (this.protocol === "nex") return nexMimeType(new URL(this.url).pathname);
+    if (this.ok && this.meta) return this.meta.split(";")[0].trim();
     return "";
   }
 
