@@ -1,0 +1,82 @@
+# edge-smolnet
+
+Fetch **Gemini, Spartan, Nex and Gopher** from edge runtimes — Cloudflare Workers, Deno (Deploy), and Node.
+
+エッジ環境（Cloudflare Workers など）から Smolnet を叩くためのライブラリ。
+
+The hard part is Gemini: it requires TLS, but almost every capsule uses a self-signed certificate, and
+Workers' built-in TLS (`connect(..., { secureTransport: "on" })`) refuses those. edge-smolnet speaks
+TLS 1.3 in JavaScript on top of a plain TCP socket, so self-signed (and even ML-DSA) certificates work,
+and hands you the certificate fingerprint so you can do Gemini-style **TOFU** pinning.
+
+```js
+import { smolFetch, parseGemtext } from "@qbju/edge-smolnet";
+
+export default {
+  async fetch() {
+    const res = await smolFetch("gemini://geminiprotocol.net/");
+    // res.status "20", res.meta "text/gemini", res.fingerprint "136ecd60…"
+    const links = parseGemtext(res.text(), res.url).filter((l) => l.type === "link");
+    return Response.json(links);
+  },
+};
+```
+
+## Protocols
+
+| | default port | request | notes |
+|---|---|---|---|
+| `gemini()` | 1965 | TLS 1.3 + URL | redirects followed (`maxRedirects`), `trust` policy, `fingerprint` |
+| `spartan()` | 300 | `host path length` + data | `?query` or `opts.data` is the upload body; redirects followed |
+| `nex()` | 1900 | path | directories are `=>` lists → `parseGemtext` |
+| `gopher()` | 70 | selector (+ `\t` search) | RFC 4266 URLs, `%09` search; `meta` = item type; `parseGopherMenu` |
+
+`smolFetch(url, opts)` dispatches on the scheme. Every call returns a `SmolResponse`:
+`url`, `protocol`, `status`, `meta`, `body` (Uint8Array), `ok`, `mimeType`, `text()`, and `fingerprint` (Gemini).
+
+Common options: `connect` (socket adapter), `timeout` (ms, default 15000), `maxBytes` (default 4 MiB), `signal`.
+
+## Runtimes
+
+- **Cloudflare Workers** — works out of the box (`cloudflare:sockets`). Workers allow 6 open sockets per request; every call closes its socket on completion or timeout.
+- **Deno / Deno Deploy** — works out of the box (`Deno.connect`).
+- **Node.js** — import the Node entry, which adds a `net` adapter:
+
+  ```js
+  import { smolFetch, nodeConnect } from "@qbju/edge-smolnet/node";
+  await smolFetch("gopher://gopher.floodgap.com/", { connect: nodeConnect });
+  ```
+- Anything else: pass your own `connect(host, port) => Promise<{ read, write, close }>`, or wrap WHATWG streams with `streamConn()`.
+
+## Trust (TOFU)
+
+No certificate is checked against a CA. By default every certificate is accepted and its SHA-256
+fingerprint (of the leaf DER) is on `res.fingerprint`. To pin on first use:
+
+```js
+import { gemini, tofu } from "@qbju/edge-smolnet";
+
+// any { get, put } store works: a Workers KV namespace, a Map wrapper, …
+const trust = tofu(env.PINS);
+const res = await gemini("gemini://kennedy.gemi.dev/", { trust }); // throws SmolError "untrusted" if the cert changes
+```
+
+The trust decision runs after the handshake and **before** the request is sent.
+
+## Limits
+
+- TLS: 1.3 only, P-256 key exchange, `TLS_AES_128_GCM_SHA256`. Servers that only offer TLS 1.2 or X25519-only won't connect.
+- No Gemini client certificates (identities) yet.
+- The TLS code is a patched copy of [subtls](https://github.com/jawj/subtls) (MIT); its author calls it experimental. Fine for reading the smolnet; don't use it for secrets.
+
+## Development
+
+```sh
+npm install
+npm test            # builds, then runs parser tests + live network tests (SMOL_OFFLINE=1 to skip live)
+```
+
+Verified on Cloudflare Workers and Node 22 against geminiprotocol.net, tlgs.one (ML-DSA-87 cert), kennedy.gemi.dev,
+spartan://mozz.us, nex://nightfall.city and gopher.floodgap.com (incl. Veronica-2 search).
+
+Used by [SmolXNG](https://smolxng.i2p.workers.dev/).
