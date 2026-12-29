@@ -29,6 +29,8 @@ export interface BaseOptions {
   timeout?: number;
   /** Max response bytes (default 4 MiB). */
   maxBytes?: number;
+  /** Max ms to wait for the TCP connection itself (default: same as timeout). */
+  connectTimeout?: number;
   /** Abort the request. */
   signal?: AbortSignal;
 }
@@ -51,7 +53,20 @@ export async function withConn<T>(
   try {
     return await Promise.race([
       (async () => {
-        conn = await connect(host, port);
+        const ct = opts.connectTimeout;
+        let ctimer: ReturnType<typeof setTimeout> | undefined;
+        const pending = connect(host, port);
+        conn = await (ct === undefined
+          ? pending
+          : Promise.race([
+              pending,
+              new Promise<never>((_, rej) => {
+                ctimer = setTimeout(() => {
+                  pending.then((c) => c.close(), () => {});
+                  rej(new SmolError(`${host}:${port} connect timed out after ${ct} ms`, "timeout"));
+                }, ct);
+              }),
+            ]).finally(() => clearTimeout(ctimer)));
         return fn(conn);
       })(),
       stop,

@@ -34,7 +34,7 @@ export default {
 `smolFetch(url, opts)` dispatches on the scheme. Every call returns a `SmolResponse`:
 `url`, `protocol`, `status`, `meta`, `body` (Uint8Array), `ok`, `mimeType`, `text()`, and `fingerprint` (Gemini).
 
-Common options: `connect` (socket adapter), `timeout` (ms, default 15000), `maxBytes` (default 4 MiB), `signal`.
+Common options: `connect` (socket adapter), `timeout` (ms, default 15000), `connectTimeout` (ms, for the TCP connect alone), `maxBytes` (default 4 MiB), `signal`.
 
 ## Runtimes
 
