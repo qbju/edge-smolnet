@@ -55,3 +55,34 @@ jobs:
         run: |
           git tag "v${{ steps.ver.outputs.version }}"
           git push origin "v${{ steps.ver.outputs.version }}"
+
+  jsr:
+    # Same rule for JSR: publish package.json's version when JSR doesn't have it yet (OIDC, no token).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check whether this version is on JSR
+        id: ver
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if curl -fsS "https://jsr.io/$NAME/meta.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.exit(JSON.parse(s).versions?.['$VERSION']?0:1))"; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "$NAME@$VERSION is already on JSR; nothing to do."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to JSR
+        if: steps.ver.outputs.publish == 'true'
+        run: |
+          node scripts/jsr.mjs
+          cd jsr && npx -y jsr publish --allow-dirty

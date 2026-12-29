@@ -25,10 +25,10 @@ export function tofu(store: PinStore = new MemoryPinStore()): TrustPolicy {
 
 export class MemoryPinStore implements PinStore {
   private m = new Map<string, string>();
-  get(k: string) {
+  get(k: string): string | undefined {
     return this.m.get(k);
   }
-  put(k: string, v: string) {
+  put(k: string, v: string): void {
     this.m.set(k, v);
   }
 }

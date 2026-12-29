@@ -9,6 +9,11 @@ Workers' built-in TLS (`connect(..., { secureTransport: "on" })`) refuses those.
 TLS 1.3 in JavaScript on top of a plain TCP socket, so self-signed (and even ML-DSA) certificates work,
 and hands you the certificate fingerprint so you can do Gemini-style **TOFU** pinning.
 
+```sh
+npm i @qbju/edge-smolnet        # npm
+deno add jsr:@qbju/edge-smolnet  # JSR (Deno, Bun, Node via npx jsr add)
+```
+
 ```js
 import { smolFetch, parseGemtext } from "@qbju/edge-smolnet";
 
