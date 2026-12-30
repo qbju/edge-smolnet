@@ -1,6 +1,6 @@
 import { defaultConnect } from "./socket.js";
 import { SmolResponse } from "./response.js";
-import { BaseOptions, SmolError, concat, readAll, splitHeader, te, withConn } from "./util.js";
+import { BaseOptions, SmolError, concat, readResponse, te, withConn } from "./util.js";
 import { target } from "./url.js";
 
 export interface SpartanOptions extends BaseOptions {
@@ -31,12 +31,13 @@ async function spartanOnce(url: string, opts: SpartanOptions): Promise<SmolRespo
   const data = typeof raw === "string" ? te.encode(raw) : raw;
   const path = t.url.pathname || "/";
   const connect = opts.connect ?? defaultConnect;
-  return withConn(connect, t.host, t.port, opts, async (conn) => {
+  return withConn(connect, t.host, t.port, opts, async (conn, detach) => {
     await conn.write(concat([te.encode(`${t.host} ${path} ${data.length}\r\n`), data]));
-    const buf = await readAll(() => conn.read(), opts.maxBytes ?? 4 << 20);
-    const { header, body } = splitHeader(buf);
-    const m = /^([2-5])(?: (.*))?$/.exec(header);
-    if (!m) throw new SmolError(`bad Spartan header: ${header.slice(0, 80)}`, "protocol");
-    return new SmolResponse(t.url.toString(), "spartan", m[1], (m[2] ?? "").trim(), body);
+    const r = await readResponse(() => conn.read(), opts, detach, true, (h) => /^2( |$)/.test(h));
+    const m = /^([2-5])(?: (.*))?$/.exec(r.header);
+    if (!m) throw new SmolError(`bad Spartan header: ${r.header.slice(0, 80)}`, "protocol");
+    const res = new SmolResponse(t.url.toString(), "spartan", m[1], (m[2] ?? "").trim(), r.body);
+    if (r.stream) res.stream = r.stream;
+    return res;
   });
 }

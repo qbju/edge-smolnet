@@ -10,7 +10,7 @@ test("parseGemtext", () => {
 });
 
 test("parseGopherUrl", () => {
-  assert.deepEqual(parseGopherUrl("gopher://h:7070/7/v2/vs%09cats"), { host: "h", port: 7070, type: "7", selector: "/v2/vs", query: "cats" });
+  assert.deepEqual(parseGopherUrl("gopher://h:7070/7/v2/vs%09cats"), { host: "h", port: 7070, type: "7", selector: "/v2/vs", query: "cats", tls: false });
   assert.equal(parseGopherUrl("gopher://h").type, "1");
 });
 

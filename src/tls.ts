@@ -3,7 +3,7 @@ import { defaultConnect } from "./socket.js";
 import type { Identity } from "./identity.js";
 import { startTls12 } from "./tls12.js";
 import { trustAll, type TrustPolicy } from "./tofu.js";
-import { BaseOptions, SmolError, readAll, sha256Hex, withConn } from "./util.js";
+import { BaseOptions, SmolError, readAll, sha256Hex, withConn, type Reader } from "./util.js";
 import type { Target } from "./url.js";
 
 export interface TlsOptions extends BaseOptions {
@@ -28,9 +28,22 @@ export async function tlsExchange(
   request: Uint8Array,
   opts: TlsOptions,
 ): Promise<{ buf: Uint8Array; fingerprint: string }> {
+  return tlsSession(t, request, opts, async (read, fingerprint) => ({ buf: await readAll(read, opts.maxBytes ?? 4 << 20), fingerprint }));
+}
+
+/**
+ * Opens TLS (1.3, falling back to 1.2), checks trust, sends `request`, then hands the response reader to `consume`.
+ * `detach` keeps the connection open after `consume` returns (for streamed bodies) and gives its close function.
+ */
+export async function tlsSession<R>(
+  t: Target,
+  request: Uint8Array,
+  opts: TlsOptions,
+  consume: (read: Reader, fingerprint: string, detach: () => () => void) => Promise<R>,
+): Promise<R> {
   const connect = opts.connect ?? defaultConnect;
   const run = (v12: boolean) =>
-    withConn(connect, t.host, t.port, opts, async (conn) => {
+    withConn(connect, t.host, t.port, opts, async (conn, detach) => {
       let tls: Session;
       if (v12) tls = await startTls12(conn, t.isIP ? undefined : t.host, opts.identity);
       else {
@@ -53,7 +66,7 @@ export async function tlsExchange(
       }
       await tls.write(request);
       let gotData = false;
-      const buf = await readAll(async () => {
+      const read: Reader = async () => {
         try {
           const v = await tls.read();
           if (v) gotData = true;
@@ -63,8 +76,8 @@ export async function tlsExchange(
           if (gotData) return undefined;
           throw e;
         }
-      }, opts.maxBytes ?? 4 << 20);
-      return { buf, fingerprint };
+      };
+      return consume(read, fingerprint, detach);
     });
   if (opts.tlsVersion === "1.2") return run(true);
   try {

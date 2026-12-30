@@ -31,9 +31,18 @@ export interface BaseOptions {
   maxBytes?: number;
   /** Max ms to wait for the TCP connection itself (default: same as timeout). */
   connectTimeout?: number;
-  /** Abort the request. */
+  /** Abort the request (and, with `stream`, the open body stream). */
   signal?: AbortSignal;
+  /**
+   * Return the body as `res.stream` (a ReadableStream) instead of buffering it in `res.body`.
+   * `timeout` then covers connecting and the response header only; the stream stays open until the server
+   * closes it, you cancel it, or `signal` aborts. `maxBytes` is not applied to a stream. Non-success
+   * responses (no body worth streaming) are still buffered.
+   */
+  stream?: boolean;
 }
+
+export type Reader = () => Promise<Uint8Array | undefined>;
 
 /** Runs fn with a connection that is always closed, bounded by timeout/signal. */
 export async function withConn<T>(
@@ -41,9 +50,16 @@ export async function withConn<T>(
   host: string,
   port: number,
   opts: BaseOptions,
-  fn: (c: Conn) => Promise<T>,
+  fn: (c: Conn, detach: () => () => void) => Promise<T>,
 ): Promise<T> {
   let conn: Conn | undefined;
+  let kept = false;
+  // keeps the connection open past this call (for streamed bodies); returns its close function
+  const detach = () => {
+    kept = true;
+    const c = conn!;
+    return () => c.close();
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ms = opts.timeout ?? 15000;
   let onAbort: (() => void) | undefined;
@@ -77,14 +93,14 @@ export async function withConn<T>(
                 }, ct);
               }),
             ]).finally(() => clearTimeout(ctimer)));
-        return fn(conn);
+        return fn(conn, detach);
       })(),
       stop,
     ]);
   } finally {
     clearTimeout(timer);
     if (onAbort) opts.signal?.removeEventListener("abort", onAbort);
-    conn?.close();
+    if (!kept) conn?.close();
   }
 }
 
@@ -124,4 +140,107 @@ export function decode(body: Uint8Array, charset = "utf-8"): string {
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>));
   return [...h].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Reads until `lines` newlines have arrived (or EOF); returns everything read so far. */
+export async function readHead(read: Reader, lines = 1, max = 8192): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  let seen = 0;
+  for (;;) {
+    const v = await read();
+    if (v === undefined) break;
+    chunks.push(v);
+    n += v.length;
+    for (const b of v) if (b === 10) seen++;
+    if (seen >= lines) break;
+    if (n > max) throw new SmolError(`response header longer than ${max} bytes`, "protocol");
+  }
+  return concat(chunks);
+}
+
+/** A ReadableStream over the rest of a connection; `first` is what was already read past the header. */
+export function bodyStream(first: Uint8Array, read: Reader, close: () => void, signal?: AbortSignal): ReadableStream<Uint8Array> {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    signal?.removeEventListener("abort", onAbort);
+    close();
+  };
+  let ctl: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const onAbort = () => {
+    try {
+      ctl?.error(signal?.reason ?? new Error("aborted"));
+    } catch {
+      /* already closed */
+    }
+    finish();
+  };
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      ctl = c;
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (first.length) c.enqueue(first);
+    },
+    async pull(c) {
+      try {
+        const v = await read();
+        if (v === undefined) {
+          c.close();
+          finish();
+        } else if (v.length) c.enqueue(v);
+      } catch (e) {
+        if (done) return;
+        c.error(e);
+        finish();
+      }
+    },
+    cancel() {
+      finish();
+    },
+  });
+}
+
+/**
+ * Reads a response: the header line (when the protocol has one) and the body, buffered or, with
+ * `opts.stream` and a successful header, as a stream.
+ */
+export async function readResponse(
+  read: Reader,
+  opts: BaseOptions,
+  detach: () => () => void,
+  hasHeader: boolean,
+  streamable: (header: string) => boolean = () => true,
+): Promise<{ header: string; body: Uint8Array; stream?: ReadableStream<Uint8Array> }> {
+  const max = opts.maxBytes ?? 4 << 20;
+  if (!opts.stream) {
+    const buf = await readAll(read, max);
+    return hasHeader ? splitHeader(buf) : { header: "", body: buf };
+  }
+  let header = "";
+  let rest: Uint8Array = new Uint8Array(0);
+  if (hasHeader) {
+    ({ header, body: rest } = splitHeader(await readHead(read)));
+    if (!streamable(header)) return { header, body: concat([rest, await readAll(read, max)]) };
+  }
+  const close = detach();
+  return { header, body: new Uint8Array(0), stream: bodyStream(rest, read, close, opts.signal) };
+}
+
+/** Waits ms, rejecting early when signal aborts. */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((res, rej) => {
+    if (signal?.aborted) return rej(signal.reason ?? new Error("aborted"));
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", ab);
+      res();
+    }, ms);
+    const ab = () => {
+      clearTimeout(t);
+      rej(signal?.reason ?? new Error("aborted"));
+    };
+    signal?.addEventListener("abort", ab, { once: true });
+  });
 }

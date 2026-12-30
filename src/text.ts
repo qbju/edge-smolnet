@@ -1,7 +1,7 @@
 import { defaultConnect } from "./socket.js";
 import { SmolResponse } from "./response.js";
-import { tlsExchange, type TlsOptions } from "./tls.js";
-import { BaseOptions, SmolError, readAll, splitHeader, te, withConn } from "./util.js";
+import { tlsSession, type TlsOptions } from "./tls.js";
+import { SmolError, readResponse, te, withConn } from "./util.js";
 import { target } from "./url.js";
 
 export interface TextOptions extends TlsOptions {
@@ -12,6 +12,11 @@ export interface TextOptions extends TlsOptions {
   transport?: "tcp" | "tls";
   /** Follow 30 redirects, up to this many (default 5, 0 to return them). */
   maxRedirects?: number;
+  /**
+   * When a TLS request fails (cannot connect, times out, or the handshake fails), retry it over plain TCP.
+   * Off by default: a downgrade only happens when you ask for it. Port 1965 becomes 1961; other ports are kept.
+   */
+  downgrade?: boolean;
 }
 
 /**
@@ -23,7 +28,17 @@ export async function textProtocol(input: string | URL, opts: TextOptions = {}):
   const max = opts.maxRedirects ?? 5;
   let transport = opts.transport ?? (target(url, "text", 1961).port === 1965 ? "tls" : "tcp");
   for (let hop = 0; ; hop++) {
-    const res = await textOnce(url, { ...opts, transport });
+    let res: SmolResponse;
+    try {
+      res = await textOnce(url, { ...opts, transport });
+    } catch (e) {
+      if (!(transport === "tls" && opts.downgrade && e instanceof SmolError && ["connect", "timeout", "protocol"].includes(e.code))) throw e;
+      const u = new URL(url);
+      if (u.port === "1965" || u.port === "") u.port = "1961";
+      url = u.toString();
+      transport = "tcp";
+      res = await textOnce(url, { ...opts, transport });
+    }
     if (res.status !== "30" || max === 0) return res;
     if (hop >= max) throw new SmolError(`too many redirects (last: ${res.meta})`, "redirect");
     url = new URL(res.meta, res.url).toString();
@@ -39,20 +54,22 @@ async function textOnce(url: string, opts: TextOptions): Promise<SmolResponse> {
   t.url.hash = "";
   const req = t.url.toString();
   const request = te.encode(req + "\r\n");
+  const ok = (h: string) => /^20( |$)/.test(h);
   if (tls) {
-    const { buf, fingerprint } = await tlsExchange(t, request, opts);
-    return parse(req, buf, fingerprint);
+    return tlsSession(t, request, opts, async (read, fingerprint, detach) =>
+      parse(req, await readResponse(read, opts, detach, true, ok), fingerprint));
   }
   const connect = opts.connect ?? defaultConnect;
-  return withConn(connect, t.host, t.port, opts, async (conn) => {
+  return withConn(connect, t.host, t.port, opts, async (conn, detach) => {
     await conn.write(request);
-    return parse(req, await readAll(() => conn.read(), opts.maxBytes ?? 4 << 20));
+    return parse(req, await readResponse(() => conn.read(), opts, detach, true, ok));
   });
 }
 
-function parse(url: string, buf: Uint8Array, fingerprint?: string): SmolResponse {
-  const { header, body } = splitHeader(buf);
-  const m = /^(20|30|40)(?: (.*))?$/.exec(header);
-  if (!m) throw new SmolError(`bad Text Protocol header: ${header.slice(0, 80)}`, "protocol");
-  return new SmolResponse(url, "text", m[1], (m[2] ?? "").trim(), body, fingerprint);
+function parse(url: string, r: { header: string; body: Uint8Array; stream?: ReadableStream<Uint8Array> }, fingerprint?: string): SmolResponse {
+  const m = /^(20|30|40)(?: (.*))?$/.exec(r.header);
+  if (!m) throw new SmolError(`bad Text Protocol header: ${r.header.slice(0, 80)}`, "protocol");
+  const res = new SmolResponse(url, "text", m[1], (m[2] ?? "").trim(), r.body, fingerprint);
+  if (r.stream) res.stream = r.stream;
+  return res;
 }

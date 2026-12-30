@@ -1,6 +1,6 @@
 import { defaultConnect } from "./socket.js";
 import { SmolResponse } from "./response.js";
-import { BaseOptions, readAll, te, withConn } from "./util.js";
+import { BaseOptions, readResponse, te, withConn } from "./util.js";
 import { target } from "./url.js";
 
 /** Fetch a nex:// URL (plain TCP, default port 1900). Directories (paths ending in "/") are `=>` link lists. */
@@ -8,10 +8,12 @@ export async function nex(input: string | URL, opts: BaseOptions = {}): Promise<
   const t = target(input, "nex", 1900);
   const path = t.url.pathname || "/";
   const connect = opts.connect ?? defaultConnect;
-  return withConn(connect, t.host, t.port, opts, async (conn) => {
+  return withConn(connect, t.host, t.port, opts, async (conn, detach) => {
     await conn.write(te.encode(path + "\r\n"));
-    const body = await readAll(() => conn.read(), opts.maxBytes ?? 4 << 20);
-    return new SmolResponse(t.url.toString(), "nex", "", "", body);
+    const r = await readResponse(() => conn.read(), opts, detach, false);
+    const res = new SmolResponse(t.url.toString(), "nex", "", "", r.body);
+    if (r.stream) res.stream = r.stream;
+    return res;
   });
 }
 

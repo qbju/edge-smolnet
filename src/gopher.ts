@@ -1,9 +1,11 @@
 import { defaultConnect } from "./socket.js";
 import { SmolResponse } from "./response.js";
-import { BaseOptions, readAll, te, td, withConn } from "./util.js";
+import { readResponse, te, td, withConn } from "./util.js";
+import { tlsSession, type TlsOptions } from "./tls.js";
 import { target } from "./url.js";
 
-export interface GopherOptions extends BaseOptions {
+/** `trust` and `identity` apply to gophers:// (Gopher over TLS) only. */
+export interface GopherOptions extends TlsOptions {
   /** Search string for type-7 items (otherwise taken from `%09…` or `?…` in the URL). */
   query?: string;
 }
@@ -14,11 +16,14 @@ export interface GopherUrlParts {
   type: string;
   selector: string;
   query?: string;
+  /** True for gophers:// (Gopher over TLS). */
+  tls: boolean;
 }
 
-/** Splits gopher://host:port/<type><selector>[%09<search>] (RFC 4266). */
+/** Splits gopher://host:port/<type><selector>[%09<search>] (RFC 4266); gophers:// too. */
 export function parseGopherUrl(input: string | URL): GopherUrlParts {
-  const t = target(input, "gopher", 70);
+  const tls = new URL(String(input)).protocol === "gophers:";
+  const t = target(input, tls ? "gophers" : "gopher", 70);
   let path = decodeURIComponent(t.url.pathname.replace(/^\//, ""));
   let query: string | undefined;
   const tab = path.indexOf("\t");
@@ -28,20 +33,31 @@ export function parseGopherUrl(input: string | URL): GopherUrlParts {
   }
   if (query === undefined && t.url.search) query = decodeURIComponent(t.url.search.slice(1));
   const type = path ? path[0] : "1";
-  return { host: t.host, port: t.port, type, selector: path.slice(1), query };
+  return { host: t.host, port: t.port, type, selector: path.slice(1), query, tls };
 }
 
-/** Fetch a gopher:// URL. The response carries the item type in `meta` (e.g. "1" for a menu). */
+/**
+ * Fetch a gopher:// or gophers:// (TLS) URL. The response carries the item type in `meta` (e.g. "1" for a menu).
+ * With `stream`, the closing "." line of text items is left in.
+ */
 export async function gopher(input: string | URL, opts: GopherOptions = {}): Promise<SmolResponse> {
   const p = parseGopherUrl(input);
   const q = opts.query ?? p.query;
-  const line = q !== undefined && q !== "" ? `${p.selector}\t${q}` : p.selector;
+  const line = te.encode((q !== undefined && q !== "" ? `${p.selector}\t${q}` : p.selector) + "\r\n");
+  const done = (r: { body: Uint8Array; stream?: ReadableStream<Uint8Array> }, fingerprint?: string) => {
+    const body = !r.stream && isTextType(p.type) ? stripTerminator(r.body) : r.body;
+    const res = new SmolResponse(String(input), p.tls ? "gophers" : "gopher", "", p.type, body, fingerprint);
+    if (r.stream) res.stream = r.stream;
+    return res;
+  };
+  if (p.tls) {
+    const t = target(input, "gophers", 70);
+    return tlsSession(t, line, opts, async (read, fp, detach) => done(await readResponse(read, opts, detach, false), fp));
+  }
   const connect = opts.connect ?? defaultConnect;
-  return withConn(connect, p.host, p.port, opts, async (conn) => {
-    await conn.write(te.encode(line + "\r\n"));
-    let body = await readAll(() => conn.read(), opts.maxBytes ?? 4 << 20);
-    if (isTextType(p.type)) body = stripTerminator(body);
-    return new SmolResponse(String(input), "gopher", "", p.type, body);
+  return withConn(connect, p.host, p.port, opts, async (conn, detach) => {
+    await conn.write(line);
+    return done(await readResponse(() => conn.read(), opts, detach, false));
   });
 }
 

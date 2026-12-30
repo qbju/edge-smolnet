@@ -1,11 +1,18 @@
 import { SmolResponse } from "./response.js";
-import { geminiHeader, tlsExchange, type TlsOptions } from "./tls.js";
-import { SmolError, splitHeader, te } from "./util.js";
+import { geminiHeader, tlsSession, type TlsOptions } from "./tls.js";
+import { SmolError, readResponse, sleep, te } from "./util.js";
 import { target } from "./url.js";
 
 export interface GeminiOptions extends TlsOptions {
   /** Follow 3x redirects, up to this many (default 5, 0 to return them). */
   maxRedirects?: number;
+  /**
+   * On "44 SLOW DOWN", wait the number of seconds the server asks for and try again, up to this many times
+   * (default 0: return the 44). Waits longer than `maxSlowDownWait` are not attempted.
+   */
+  slowDownRetries?: number;
+  /** Longest wait honoured for a 44, in ms (default 60000). */
+  maxSlowDownWait?: number;
 }
 
 /**
@@ -16,10 +23,20 @@ export interface GeminiOptions extends TlsOptions {
 export async function gemini(input: string | URL, opts: GeminiOptions = {}): Promise<SmolResponse> {
   let url = String(input);
   const max = opts.maxRedirects ?? 5;
-  for (let hop = 0; ; hop++) {
+  let slow = opts.slowDownRetries ?? 0;
+  for (let hop = 0; ; ) {
     const res = await geminiOnce(url, opts);
+    if (res.status === "44" && slow > 0) {
+      const secs = Number.parseInt(res.meta, 10);
+      const ms = (Number.isFinite(secs) && secs > 0 ? secs : 1) * 1000;
+      if (ms <= (opts.maxSlowDownWait ?? 60000)) {
+        slow--;
+        await sleep(ms, opts.signal);
+        continue;
+      }
+    }
     if (res.status[0] !== "3" || max === 0) return res;
-    if (hop >= max) throw new SmolError(`too many redirects (last: ${res.meta})`, "redirect");
+    if (++hop > max) throw new SmolError(`too many redirects (last: ${res.meta})`, "redirect");
     url = new URL(res.meta, url).toString();
   }
 }
@@ -28,8 +45,11 @@ async function geminiOnce(url: string, opts: GeminiOptions): Promise<SmolRespons
   const t = target(url, "gemini", 1965);
   const req = t.url.toString();
   if (te.encode(req).length > 1024) throw new TypeError("Gemini request URL exceeds 1024 bytes");
-  const { buf, fingerprint } = await tlsExchange(t, te.encode(req + "\r\n"), opts);
-  const { header, body } = splitHeader(buf);
-  const { status, meta } = geminiHeader(header, "Gemini");
-  return new SmolResponse(req, "gemini", status, meta, body, fingerprint);
+  return tlsSession(t, te.encode(req + "\r\n"), opts, async (read, fingerprint, detach) => {
+    const r = await readResponse(read, opts, detach, true, (h) => /^2\d(\s|$)/.test(h));
+    const { status, meta } = geminiHeader(r.header, "Gemini");
+    const res = new SmolResponse(req, "gemini", status, meta, r.body, fingerprint);
+    if (r.stream) res.stream = r.stream;
+    return res;
+  });
 }
