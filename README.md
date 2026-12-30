@@ -1,6 +1,6 @@
 # edge-smolnet
 
-Speak **Gemini, Titan, Scroll, Misfin, Spartan, Nex and Gopher** from edge runtimes — Cloudflare Workers, Deno (Deploy), and Node.
+Speak **Gemini, Titan, Scroll, Misfin, Spartan, Nex, Gopher and Text Protocol** from edge runtimes — Cloudflare Workers, Deno (Deploy), and Node.
 
 エッジ環境（Cloudflare Workers など）から Smolnet を叩くためのライブラリ。
 
@@ -36,10 +36,11 @@ export default {
 | `nex()` | 1900 | path | directories are `=>` lists → `parseGemtext` |
 | `gopher()` | 70 | selector (+ `\t` search) | RFC 4266 URLs, `%09` search; `meta` = item type; `parseGopherMenu` |
 | `titan(url, body)` | 1965 | TLS + `url;size=N;mime=T[;token=X]` + body | upload (empty body = delete); `mime`, `token`, `identity` |
+| `textProtocol()` | 1961 | URL (+ TLS 1.3 on 1965) | `transport: "tcp" \| "tls"` (port 1965 implies TLS), no Noise; status 20/30/40, redirects followed; `parseGemtext` can pick out the `=>` links |
 | `scroll()` | 5699 | TLS + `url langs\tviews` | `languages`, `views`, `metadata`; `res.scroll` = author, published, modified, alternates |
 | `misfin(to, message)` | 1958 | TLS + Misfin(C) `addr\tlen` + body (or `version: "B"`) | needs `identity`; `meta` of a 20 is the recipient's fingerprint |
 
-`smolFetch(url, opts)` dispatches on the scheme for the fetch protocols (gemini, spartan, nex, gopher, scroll). Every call returns a `SmolResponse`:
+`smolFetch(url, opts)` dispatches on the scheme for the fetch protocols (gemini, spartan, nex, gopher, scroll, text). Every call returns a `SmolResponse`:
 `url`, `protocol`, `status`, `meta`, `body` (Uint8Array), `ok`, `mimeType`, `text()`, `fingerprint` (TLS protocols) and `scroll` (Scroll metadata).
 
 Common options: `connect` (socket adapter), `timeout` (ms, default 15000), `connectTimeout` (ms, for the TCP connect alone), `maxBytes` (default 4 MiB), `signal`.
