@@ -1,6 +1,6 @@
 {
   "name": "@qbju/edge-smolnet",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Gemini, Titan, Scroll, Misfin, Spartan, Nex, Gopher and Text Protocol for edge runtimes (Cloudflare Workers, Deno, Node) — JS TLS 1.3 that accepts self-signed certs, TOFU pinning and client certificates.",
   "type": "module",
   "license": "MIT",
