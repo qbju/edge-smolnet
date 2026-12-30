@@ -91,7 +91,7 @@ The certificate is only sent when the server asks for one.
 
 ## Limits
 
-- TLS: 1.3 only, P-256 key exchange, `TLS_AES_128_GCM_SHA256`. Servers that only offer TLS 1.2 or X25519-only won't connect.
+- TLS: 1.3 first (P-256 key exchange, `TLS_AES_128_GCM_SHA256`). When a server refuses 1.3, the request is retried with TLS 1.2 (ECDHE P-256/P-384, RSA or ECDSA certificates, AES-GCM; the ServerKeyExchange signature is checked, so TOFU pins stay meaningful). `tlsVersion: "1.2" | "1.3"` pins one. Not supported: TLS 1.2 servers that only offer ChaCha20 or CBC, and X25519-only servers.
 - The TLS code is a patched copy of [subtls](https://github.com/jawj/subtls) (MIT); its author calls it experimental. Fine for reading the smolnet; don't use it for secrets.
 
 ## Development

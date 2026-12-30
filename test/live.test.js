@@ -19,6 +19,19 @@ live("gemini: ML-DSA cert (tlgs.one) + input status", async () => {
   assert.equal(r.status[0], "1");
 });
 
+live("gemini: TLS 1.2-only server (posixcafe.org) via fallback", async () => {
+  const r = await smolFetch("gemini://posixcafe.org/", o);
+  assert.equal(r.status, "20");
+  assert.match(r.fingerprint, /^[0-9a-f]{64}$/);
+});
+
+live("gemini: forced TLS 1.2 gives the same pin as TLS 1.3", async () => {
+  const a = await smolFetch("gemini://geminiprotocol.net/", o);
+  const b = await smolFetch("gemini://geminiprotocol.net/", { ...o, tlsVersion: "1.2" });
+  assert.equal(b.status, "20");
+  assert.equal(a.fingerprint, b.fingerprint);
+});
+
 live("gemini: TOFU rejects a changed fingerprint", async () => {
   const store = new MemoryPinStore();
   store.put("tofu:kennedy.gemi.dev:1965", "00".repeat(32));
